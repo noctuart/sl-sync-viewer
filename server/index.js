@@ -65,7 +65,7 @@ app.get('/proxy', async (req, res) => {
     const { url, session } = req.query;
     if (!url) return res.status(400).send('URLが必要です');
 
-    const serverUrl = process.env.SERVER_URL || `http://localhost:${PORT}`;
+    const serverUrl = SERVER_URL;
     try {
         const html = await proxyPage(url, session, serverUrl);
         res.send(html);
@@ -197,6 +197,10 @@ io.on('connection', (socket) => {
 });
 
 const PORT = process.env.PORT || 3000;
+// Render は RENDER_EXTERNAL_URL を自動でセットする
+const SERVER_URL = process.env.SERVER_URL || process.env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`;
+
 httpServer.listen(PORT, () => {
     console.log(`SyncViewer running on port ${PORT}`);
+    console.log(`SERVER_URL: ${SERVER_URL}`);
 });
