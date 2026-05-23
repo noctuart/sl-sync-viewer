@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: sl-sync-viewer
+    runtime: node
+    buildCommand: npm install
+    startCommand: node server/index.js
+    envVars:
+      - key: SERVER_URL
+        sync: false  # デプロイ後に Render の管理画面で設定する

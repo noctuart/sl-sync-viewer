@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SL Sync Viewer</title>
+  <script src="https://www.youtube.com/iframe_api"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: #111;
+      color: #fff;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    #content-area {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+    }
+
+    #youtube-container {
+      position: absolute;
+      inset: 0;
+      background: #000;
+    }
+    #player { width: 100%; height: 100%; }
+
+    #browse-container {
+      position: absolute;
+      inset: 0;
+      display: none;
+    }
+    #browse-frame {
+      width: 100%;
+      height: 100%;
+      border: none;
+      background: #fff;
+    }
+
+    #overlay-msg {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 15px;
+      color: #555;
+      background: #111;
+      z-index: 5;
+      pointer-events: none;
+    }
+
+    /* コントロールバー */
+    #controls {
+      height: 46px;
+      background: #1c1c1c;
+      border-top: 1px solid #2e2e2e;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0 10px;
+      flex-shrink: 0;
+    }
+
+    .btn {
+      background: #2e2e2e;
+      color: #ddd;
+      border: none;
+      width: 34px;
+      height: 30px;
+      border-radius: 5px;
+      cursor: pointer;
+      font-size: 13px;
+      transition: background 0.12s;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .btn:hover { background: #444; }
+    .btn:active { background: #222; }
+
+    #vol-wrap {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      border-left: 1px solid #333;
+      padding-left: 8px;
+    }
+    #vol-icon { font-size: 13px; cursor: default; }
+    #vol-slider { width: 72px; accent-color: #cc0000; cursor: pointer; }
+    #vol-num { font-size: 11px; color: #888; width: 22px; text-align: right; }
+
+    #url-wrap {
+      flex: 1;
+      display: flex;
+      gap: 5px;
+      border-left: 1px solid #333;
+      padding-left: 8px;
+    }
+    #url-input {
+      flex: 1;
+      background: #252525;
+      border: 1px solid #3a3a3a;
+      color: #eee;
+      padding: 3px 8px;
+      border-radius: 4px;
+      font-size: 12px;
+      outline: none;
+    }
+    #url-input:focus { border-color: #555; }
+    #url-go {
+      background: #990000;
+      color: #fff;
+      border: none;
+      padding: 3px 11px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    #url-go:hover { background: #bb0000; }
+
+    #status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #555;
+      flex-shrink: 0;
+    }
+    #status-dot.ok { background: #3a3; }
+    #status-dot.err { background: #c33; }
+  </style>
+</head>
+<body>
+  <div id="content-area">
+    <div id="youtube-container">
+      <div id="player"></div>
+    </div>
+    <div id="browse-container">
+      <iframe id="browse-frame"
+        sandbox="allow-scripts allow-same-origin allow-forms allow-popups">
+      </iframe>
+    </div>
+    <div id="overlay-msg">URLを入力して開始してください</div>
+  </div>
+
+  <div id="controls">
+    <button class="btn" id="btn-play"  title="再生">&#9654;</button>
+    <button class="btn" id="btn-pause" title="一時停止">&#9646;&#9646;</button>
+
+    <div id="vol-wrap">
+      <span id="vol-icon">&#128266;</span>
+      <input type="range" id="vol-slider" min="0" max="100" value="80">
+      <span id="vol-num">80</span>
+    </div>
+
+    <div id="url-wrap">
+      <input type="text" id="url-input" placeholder="YouTube URL またはウェブサイト URL を入力">
+      <button id="url-go">Go</button>
+    </div>
+
+    <div id="status-dot" title="接続状態"></div>
+  </div>
+
+  <script>
+    const sessionId = window.location.pathname.split('/').pop();
+    const socket = io();
+
+    let ytPlayer  = null;
+    let ytReady   = false;
+    let state     = null;
+    let suppressing = false; // YouTube イベントの二重処理防止
+
+    // ---- YouTube IFrame API ----
+    window.onYouTubeIframeAPIReady = function () {
+      ytPlayer = new YT.Player('player', {
+        width: '100%',
+        height: '100%',
+        playerVars: {
+          controls: 0,
+          disablekb: 0,
+          modestbranding: 1,
+          rel: 0,
+          iv_load_policy: 3
+        },
+        events: {
+          onReady() {
+            ytReady = true;
+            if (state) applyState(state);
+          },
+          onStateChange(e) {
+            if (suppressing) return;
+            if (e.data === YT.PlayerState.PAUSED) {
+              socket.emit('pause', { sessionId, currentTime: ytPlayer.getCurrentTime() });
+            } else if (e.data === YT.PlayerState.PLAYING) {
+              socket.emit('play', { sessionId });
+            }
+          }
+        }
+      });
+    };
+
+    // ---- Socket.IO ----
+    socket.on('connect', () => {
+      setDot('ok');
+      socket.emit('join', sessionId);
+    });
+    socket.on('disconnect', () => setDot('err'));
+
+    socket.on('state',  (s) => { state = s; applyState(s); });
+    socket.on('volume', ({ volume }) => { setVolUI(volume); applyVolume(volume); });
+    socket.on('scroll', ({ scrollX, scrollY }) => {
+      try { document.getElementById('browse-frame').contentWindow.scrollTo(scrollX, scrollY); }
+      catch (_) {}
+    });
+
+    // ---- 状態適用 ----
+    function applyState(s) {
+      document.getElementById('overlay-msg').style.display = 'none';
+
+      if (s.mode === 'youtube') {
+        showMode('youtube');
+        applyYouTube(s);
+        document.getElementById('url-input').value = s.url || '';
+
+      } else if (s.mode === 'browse') {
+        showMode('browse');
+        applyBrowse(s);
+        document.getElementById('url-input').value = s.url || '';
+      }
+
+      setVolUI(s.volume);
+      applyVolume(s.volume);
+    }
+
+    function applyYouTube(s) {
+      if (!ytReady || !ytPlayer || !s.videoId) return;
+
+      suppressing = true;
+
+      const lag     = (Date.now() - s.serverTime) / 1000;
+      const seekTo  = s.playing ? s.currentTime + lag : s.currentTime;
+      const curId   = ytPlayer.getVideoData?.()?.video_id;
+
+      if (curId !== s.videoId) {
+        if (s.playing) {
+          ytPlayer.loadVideoById(s.videoId, seekTo);
+        } else {
+          ytPlayer.cueVideoById(s.videoId, seekTo);
+        }
+      } else {
+        ytPlayer.seekTo(seekTo, true);
+        s.playing ? ytPlayer.playVideo() : ytPlayer.pauseVideo();
+      }
+
+      setTimeout(() => { suppressing = false; }, 600);
+    }
+
+    function applyBrowse(s) {
+      if (!s.url) return;
+      const proxyUrl = `/proxy?url=${encodeURIComponent(s.url)}&session=${sessionId}`;
+      const frame = document.getElementById('browse-frame');
+      if (frame.dataset.currentUrl !== s.url) {
+        frame.dataset.currentUrl = s.url;
+        frame.src = proxyUrl;
+        frame.onload = () => {
+          try { frame.contentWindow.scrollTo(s.scrollX, s.scrollY); } catch (_) {}
+        };
+      }
+    }
+
+    function applyVolume(volume) {
+      if (ytPlayer && ytReady) ytPlayer.setVolume(volume);
+    }
+
+    function showMode(mode) {
+      document.getElementById('youtube-container').style.display = mode === 'youtube' ? 'block' : 'none';
+      document.getElementById('browse-container').style.display  = mode === 'browse'  ? 'block' : 'none';
+    }
+
+    function setVolUI(volume) {
+      document.getElementById('vol-slider').value = volume;
+      document.getElementById('vol-num').textContent = volume;
+    }
+
+    function setDot(cls) {
+      const d = document.getElementById('status-dot');
+      d.className = '';
+      d.classList.add(cls);
+    }
+
+    // ---- コントロール操作 ----
+    document.getElementById('btn-play').addEventListener('click', () => {
+      socket.emit('play', { sessionId });
+      if (ytPlayer && ytReady) ytPlayer.playVideo();
+    });
+
+    document.getElementById('btn-pause').addEventListener('click', () => {
+      const t = (ytPlayer && ytReady) ? ytPlayer.getCurrentTime() : undefined;
+      socket.emit('pause', { sessionId, currentTime: t });
+      if (ytPlayer && ytReady) ytPlayer.pauseVideo();
+    });
+
+    document.getElementById('vol-slider').addEventListener('input', (e) => {
+      const v = parseInt(e.target.value);
+      document.getElementById('vol-num').textContent = v;
+      applyVolume(v);
+      socket.emit('volume', { sessionId, volume: v });
+    });
+
+    function loadUrl(raw) {
+      let url = raw.trim();
+      if (!url) return;
+      if (!url.startsWith('http')) url = 'https://' + url;
+      socket.emit('load_url', { sessionId, url });
+    }
+
+    document.getElementById('url-go').addEventListener('click', () => {
+      loadUrl(document.getElementById('url-input').value);
+    });
+
+    document.getElementById('url-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') loadUrl(e.target.value);
+    });
+  </script>
+</body>
+</html>
