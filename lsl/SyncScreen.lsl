@@ -3,7 +3,7 @@
 // デプロイ後に SERVER_URL を書き換えてください
 // ============================================================
 
-string SERVER_URL = "https://your-app.onrender.com";
+string SERVER_URL = "https://sl-sync-viewer.onrender.com";
 string SESSION_ID = "";
 integer MENU_CH;
 integer listenHandle;
