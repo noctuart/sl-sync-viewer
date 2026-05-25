@@ -55,6 +55,9 @@ function broadcast(sessionId, state) {
     io.to(sessionId).emit('state', { ...state, serverTime: Date.now() });
 }
 
+// Render 無料枠の休眠防止用
+app.get('/ping', (req, res) => res.send('ok'));
+
 // ビューワーページ
 app.get('/viewer/:sessionId', (req, res) => {
     res.sendFile(path.join(__dirname, '../public/viewer.html'));
